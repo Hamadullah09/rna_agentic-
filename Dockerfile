@@ -4,9 +4,12 @@
 # US-align (RNA TM-score). Built from the official source; the binary shipped in
 # the repo is the fallback if GitHub is unreachable during the build.
 FROM python:3.12-slim AS usalign
-RUN apt-get update && apt-get install -y --no-install-recommends g++ git ca-certificates  && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends g++ git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 COPY tools/usalign/USalign /src/USalign.prebuilt
-RUN (git clone --depth 1 https://github.com/pylelab/USalign.git /src/upstream      && g++ -static -O3 -ffast-math -o /src/USalign /src/upstream/USalign.cpp -lm)     || cp /src/USalign.prebuilt /src/USalign
+RUN (git clone --depth 1 https://github.com/pylelab/USalign.git /src/upstream \
+     && g++ -static -O3 -ffast-math -o /src/USalign /src/upstream/USalign.cpp -lm) \
+    || cp /src/USalign.prebuilt /src/USalign
 
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -15,7 +18,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     APP_ENV=production \
     PORT=8080
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6  && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
+ && rm -rf /var/lib/apt/lists/*
 COPY requirements-web.txt .
 RUN pip install -r requirements-web.txt
 COPY . .

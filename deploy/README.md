@@ -46,6 +46,16 @@ On judging day, keep one instance warm so the first request is instant:
 MIN_INSTANCES=1 PROJECT_ID=gdp-event-jvjld4 bash deploy/cloudrun.sh
 ```
 
+## Troubleshooting
+
+| What you see | Fix |
+|---|---|
+| The link shows **403 Forbidden** | An organization policy blocked public access. Run `gcloud run services update rna-agent --region us-central1 --no-invoker-iam-check` |
+| "Cloud SQL is not ready yet" | The database is still being created. Rerun the same command in a few minutes |
+| The build fails | `gcloud builds list --limit 3` then `gcloud builds log <BUILD_ID>`; send the last 30 lines |
+| The app opens but answers are "Offline summaries" | Vertex AI is not reachable. Use the Gemini API key fallback below |
+| Anything else | `gcloud run services logs read rna-agent --region us-central1 --limit 50` |
+
 ## Fallback: Gemini API key instead of Vertex AI
 
 If Vertex AI is not available in the project, create a key at https://aistudio.google.com/apikey and run:

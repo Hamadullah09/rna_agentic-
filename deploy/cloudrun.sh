@@ -43,8 +43,21 @@ DB_FLAGS=()
 if [ "$USE_CLOUD_SQL" = "1" ]; then
   if ! gcloud sql instances describe "$DB_INSTANCE" >/dev/null 2>&1; then
     echo "==> Creating Cloud SQL for PostgreSQL instance (about 5-10 minutes)"
+    # gcloud can stop waiting before the instance is ready; the loop below finishes the wait.
     gcloud sql instances create "$DB_INSTANCE" --database-version=POSTGRES_16 --edition=ENTERPRISE \
-      --tier=db-f1-micro --region="$REGION" --storage-size=10GB
+      --tier=db-f1-micro --region="$REGION" --storage-size=10GB --quiet || true
+  fi
+  STATE=""
+  for _ in $(seq 1 60); do
+    STATE="$(gcloud sql instances describe "$DB_INSTANCE" --format='value(state)' 2>/dev/null || true)"
+    [ "$STATE" = "RUNNABLE" ] && break
+    echo "    Cloud SQL state: ${STATE:-creating}. Waiting..."
+    sleep 20
+  done
+  if [ "$STATE" != "RUNNABLE" ]; then
+    echo "Cloud SQL is not ready yet. Rerun this script in a few minutes," >&2
+    echo "or deploy without it: USE_CLOUD_SQL=0 PROJECT_ID=$PROJECT_ID bash deploy/cloudrun.sh" >&2
+    exit 1
   fi
   gcloud sql databases describe "$DB_NAME" --instance="$DB_INSTANCE" >/dev/null 2>&1 \
     || gcloud sql databases create "$DB_NAME" --instance="$DB_INSTANCE"
@@ -63,17 +76,27 @@ fi
 echo "==> Building with Cloud Build and deploying to Cloud Run"
 gcloud run deploy "$SERVICE" \
   --source . \
+  --quiet \
   --region "$REGION" \
   --allow-unauthenticated \
   --memory 1Gi --cpu 1 --timeout 300 --concurrency 40 \
   --min-instances "$MIN_INSTANCES" --max-instances 4 \
   --set-env-vars "^@^GOOGLE_GENAI_USE_VERTEXAI=true@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}@GOOGLE_CLOUD_LOCATION=global@GEMINI_MODEL=${GEMINI_MODEL}@LOG_LEVEL=INFO@APP_ENV=production" \
-  "${DB_FLAGS[@]}"
+  ${DB_FLAGS[@]+"${DB_FLAGS[@]}"}
 
 URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')"
 echo
 echo "==> Deployed: $URL"
 echo "==> Checking the live status endpoint"
-curl -fsS "$URL/api/status" | head -c 600 || true
-echo
+CODE="$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/status" || true)"
+if [ "$CODE" = "200" ]; then
+  curl -fsS "$URL/api/status" | head -c 600 || true
+  echo
+elif [ "$CODE" = "403" ]; then
+  echo "The service is not public (an organization policy may block allUsers). Make it public with:" >&2
+  echo "  gcloud run services update $SERVICE --region $REGION --no-invoker-iam-check" >&2
+else
+  echo "Status check returned HTTP $CODE. Logs:" >&2
+  echo "  gcloud run services logs read $SERVICE --region $REGION --limit 50" >&2
+fi
 echo "Open $URL and run a starter prompt. The sidebar should show the Gemini model and PostgreSQL."
