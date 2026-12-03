@@ -37,7 +37,7 @@ RNA-Agent turns that into a conversation. Paste a sequence or name a target, and
 
 The agents check each other's work. Two things that happen on real data in the demo:
 
-- **Evaluation asks for a rerun.** On 9CFN, the best sequence-only TM-score is 0.373, below the 0.45 same-fold threshold. Features reported an MSA, so Evaluation sends a feedback message back to Experiment: rerun every model with it. Then it compares the two conditions.
+- **Evaluation asks for a rerun.** On 9CFN, the best sequence-only TM-score is about 0.39, below the 0.45 same-fold threshold. Features reported an MSA, so Evaluation sends a feedback message back to Experiment: rerun every model with it. Then it compares the two conditions.
 - **Evaluation rejects a bad result.** On 8HZL, the RhoFold+ structure file is identical to the solved structure (RMSD 0.00 Å after superposition), while the GPU run reported 16.13 Å. Evaluation flags it as possible leakage or a corrupted artifact and drops it from the ranking. Every other score is re-computed and matches what the GPU run reported.
 
 Every message between agents is streamed to the browser and drawn live in the **Agent activity** panel, including the data that was passed.

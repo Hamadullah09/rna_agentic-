@@ -29,6 +29,19 @@ def resolved_gemini_model() -> str | None:
     return _RESOLVED_GEMINI.get("model")
 
 
+_THINKING_HEADROOM = 3_000
+
+
+def _thinking_config(types, model: str):
+    """Light thinking for answer-writing. False when the model id is unknown to us."""
+    name = model.lower()
+    if name.startswith("gemini-3"):
+        return types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+    if name.startswith("gemini-2.5-flash"):
+        return types.ThinkingConfig(thinking_budget=0)
+    return False
+
+
 def _is_missing_model(exc: Exception) -> bool:
     text = f"{type(exc).__name__} {exc}".lower()
     return "404" in text or "not_found" in text or "not found" in text or "is not supported" in text
@@ -84,28 +97,41 @@ class GroqReasoner:
         if provider == "gemini":
             from google.genai import types
 
-            config = types.GenerateContentConfig(
-                system_instruction=system,
-                temperature=temperature,
-                max_output_tokens=limit,
-                response_mime_type="application/json" if json_output else None,
-            )
             last_error: Exception | None = None
             for model in self._gemini_models():
+                # Thinking tokens count against max_output_tokens. Keep thinking light and
+                # give it headroom so the visible answer is never cut off mid-sentence.
+                thinking = _thinking_config(types, model)
+                config = types.GenerateContentConfig(
+                    system_instruction=system,
+                    temperature=temperature,
+                    max_output_tokens=limit + _THINKING_HEADROOM,
+                    response_mime_type="application/json" if json_output else None,
+                    thinking_config=thinking or None,
+                )
                 try:
-                    response = await asyncio.wait_for(
-                        self._gemini().aio.models.generate_content(
-                            model=model, contents=prompt, config=config
-                        ),
-                        timeout=90,
-                    )
-                except Exception as exc:  # unknown/retired model id: try the next one
-                    if _is_missing_model(exc):
+                    response = await self._generate(model, prompt, config)
+                except Exception as exc:
+                    if thinking and "thinking" in str(exc).lower():
+                        # This model rejects the thinking setting: retry with its default.
+                        config.thinking_config = None
+                        try:
+                            response = await self._generate(model, prompt, config)
+                        except Exception as retry_exc:
+                            if not _is_missing_model(retry_exc):
+                                raise
+                            last_error = retry_exc
+                            continue
+                    elif _is_missing_model(exc):  # unknown/retired model id: try the next one
                         logger.warning("gemini model %s unavailable; trying next", model)
                         last_error = exc
                         continue
-                    raise
+                    else:
+                        raise
                 _RESOLVED_GEMINI["model"] = model
+                finish = getattr((response.candidates or [None])[0], "finish_reason", None)
+                if finish is not None and getattr(finish, "name", str(finish)) == "MAX_TOKENS":
+                    logger.warning("gemini answer hit the token limit (model %s)", model)
                 text = (response.text or "").strip()
                 return text or None
             if last_error is not None:
@@ -123,6 +149,12 @@ class GroqReasoner:
             )
             return str(response.content)
         return None
+
+    async def _generate(self, model: str, prompt: str, config):
+        return await asyncio.wait_for(
+            self._gemini().aio.models.generate_content(model=model, contents=prompt, config=config),
+            timeout=90,
+        )
 
     async def refine_literature_queries(
         self,
