@@ -28,7 +28,7 @@ echo "==> Project $PROJECT_ID · region $REGION · service $SERVICE"
 
 echo "==> Enabling Google Cloud APIs"
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
-  aiplatform.googleapis.com secretmanager.googleapis.com sqladmin.googleapis.com
+  aiplatform.googleapis.com secretmanager.googleapis.com sqladmin.googleapis.com \n  sql-component.googleapis.com
 
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
 RUNTIME_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
