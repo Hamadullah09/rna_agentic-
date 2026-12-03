@@ -10,6 +10,7 @@ from pathlib import Path
 # lifecycle and are not moved into this compatibility path.
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.dependencies import (
@@ -64,6 +65,7 @@ from dataset_pipeline.stanford import DatasetImportError, StanfordDatasetService
 from agents.feature_agent import FeatureAgent
 from experiments.remote.service import RemoteExecutionService
 from benchmarks.remote_service import RemoteBenchmarkService
+from app.web_api import router as web_router
 
 
 @asynccontextmanager
@@ -77,10 +79,11 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="RNA-Agent API",
-    description="Research assistant for RNA 3D structure prediction",
-    version="0.5.0",
+    description="Multi-agent research assistant for RNA 3D structure prediction",
+    version="1.0.0",
     lifespan=lifespan,
 )
+app.include_router(web_router)
 
 
 _CACHED_EVALUATION_PATH = (
@@ -625,3 +628,10 @@ async def convert_stanford_dataset_to_benchmarks(
         raise HTTPException(status_code=404, detail=str(exc)) from None
     except (DatasetImportError, ValueError, StructureParseError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+# The web app is plain static files served by this same process, so one
+# container (Cloud Run) serves the UI, the API, and the agent event stream.
+_WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+if _WEB_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=_WEB_DIR, html=True), name="web")

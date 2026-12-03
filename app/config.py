@@ -18,6 +18,15 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     debug_agent: bool = False
 
+    # LLM provider. "auto" prefers Gemini (Google AI Studio key or Vertex AI)
+    # and falls back to Groq when only Groq is configured.
+    llm_provider: str = "auto"
+    gemini_api_key: str | None = Field(default=None, repr=False)
+    # Comma-separated: the first id that exists is used (model ids change over time).
+    gemini_model: str = "gemini-3-flash-preview,gemini-flash-latest,gemini-2.5-flash"
+    google_genai_use_vertexai: bool = False
+    google_cloud_project: str | None = None
+    google_cloud_location: str = "global"
     groq_api_key: str | None = Field(default=None, repr=False)
     groq_model: str | None = None
     semantic_scholar_api_key: str | None = Field(default=None, repr=False)
@@ -69,8 +78,44 @@ class Settings(BaseSettings):
     remote_job_timeout_seconds: int = Field(default=21_600, ge=300, le=86_400)
 
     @property
-    def llm_configured(self) -> bool:
+    def gemini_configured(self) -> bool:
+        if self.google_genai_use_vertexai:
+            return bool(self.google_cloud_project)
+        return bool(self.gemini_api_key)
+
+    @property
+    def groq_configured(self) -> bool:
         return bool(self.groq_api_key and self.groq_model)
+
+    @property
+    def active_llm_provider(self) -> str | None:
+        provider = self.llm_provider.strip().lower()
+        if provider == "gemini":
+            return "gemini" if self.gemini_configured else None
+        if provider == "groq":
+            return "groq" if self.groq_configured else None
+        if self.gemini_configured:
+            return "gemini"
+        if self.groq_configured:
+            return "groq"
+        return None
+
+    @property
+    def llm_configured(self) -> bool:
+        return self.active_llm_provider is not None
+
+    @property
+    def llm_label(self) -> str:
+        provider = self.active_llm_provider
+        if provider == "gemini":
+            from agents.llm import resolved_gemini_model
+
+            route = "Vertex AI" if self.google_genai_use_vertexai else "Gemini API"
+            model = resolved_gemini_model() or self.gemini_model.split(",")[0].strip()
+            return f"{model} · {route}"
+        if provider == "groq":
+            return f"{self.groq_model} via Groq"
+        return "offline (deterministic summaries)"
 
     def remote_model_runtime(self, model_name: str) -> dict[str, object]:
         """Return the immutable server-controlled runtime contract for a model."""

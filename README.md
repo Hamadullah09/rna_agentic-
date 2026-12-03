@@ -1,152 +1,127 @@
 # RNA-Agent
 
-RNA-Agent is an Agentic AI semester project for comparative benchmarking of RNA 3D structure predictors on template-sparse RNA sequences. It coordinates template assessment, external feature provenance, model execution, structural evaluation, and grounded reporting through one reproducible workflow.
+**Four AI agents that research, run and verify RNA 3D structure predictions, and show you how they work it out.**
 
-## What it does
+RNA molecules fold into 3D shapes that decide what they do. Viruses that matter in Pakistan, such as hepatitis C, dengue and polio, are RNA viruses, and their folded RNA elements are drug and vaccine targets. Deep-learning predictors can now guess these shapes, but picking the right one for a new RNA is slow, manual work: read the papers, check whether a similar structure already exists, prepare alignments, run several models on a GPU, then score each one against a solved structure without leaking the answer. It takes a researcher days to weeks and is easy to get wrong.
 
-- Chat front door for template checks, pipeline status, and evaluation-grounded questions
-- RCSB PDB sequence search with transparent template-availability triage
-- Agentic benchmark workflow: Supervisor → Template Search → Feature Discovery → Experiment → Evaluation → Reporting
-- External MSA, secondary-structure, and supporting-file registration with source/version/date/checksum metadata
-- Allowlisted local and Kaggle model adapters; the LLM never generates model code for a sequence
-- Persistent experiment logs, failure states, runtime/resource metrics, evaluation history, leaderboard, reports, and CSV exports
-- RNA structure comparison using P-backbone RMSD, TM-score, local-distance/P-lDDT, GDT-TS, coverage, and sequence identity
-- Cached RNA3DB demo evaluations for a fast, offline presentation mode
-- Fast deterministic `mock-rna-helix` adapter for end-to-end QA
+RNA-Agent turns that into a conversation. Paste a sequence or name a target, and a team of agents does the work while you watch them hand it to each other.
 
-The active semester-project workflow is grounded in persisted prediction/evaluation evidence. Local PDF RAG and paper-upload retrieval are not part of the runnable system.
+> Built for the **GDG DevFest Pakistan 2026 Buildathon: Agents of Change**.
 
-## Architecture
+## The agents
 
 ```text
-User → Streamlit → FastAPI → LangGraph supervisor
-                              ├─ template/PDB search
-                              ├─ feature provenance
-                              ├─ experiment/model runner
-                              ├─ evaluation and metrics
-                              └─ grounded report/Chat answer
-
-Remote mode:
-local supervisor → private Kaggle prediction kernel
-                 → prediction barrier
-                 → separate private evaluation kernel
-                 → checksum-validated metrics and local report
+                 ┌──────────────┐
+                 │ Coordinator  │  plans, delegates, writes the answer (Gemini)
+                 └──────┬───────┘
+            task ┌──────┴───────┐ task
+                 ▼              ▼
+          ┌────────────┐  ┌────────────┐
+          │ Literature │  │  Features  │  run in parallel
+          └─────┬──────┘  └──┬──────┬──┘
+     candidates │   inputs   │      │ reference sealed
+                ▼            ▼      ▼
+             ┌──────────────┐   ┌────────────┐
+             │  Experiment  │──▶│ Evaluation │──▶ Coordinator
+             └──────────────┘◀──└────────────┘
+                     "rerun with the MSA" / "result rejected"
 ```
 
-## Requirements
+| Agent | What it does | Tools |
+|---|---|---|
+| **Coordinator** | Reads the request, plans the run, delegates, writes the final answer in the user's language (English, Urdu or Roman Urdu) | Gemini |
+| **Literature** | Searches PubMed for every candidate predictor and condenses what each needs as input and how it performs | PubMed E-utilities, Gemini |
+| **Features** | Profiles the sequence, searches RCSB PDB for templates released **before** the target (a fair, leakage-aware benchmark), loads the alignment (MSA), seals the reference structure | RCSB PDB search API |
+| **Experiment** | Runs every predictor, sequence-only first; reruns on request | GPU run cache (Kaggle), local runner |
+| **Evaluation** | Opens the reference only after all predictions finish, re-scores every structure itself (superposition, RMSD, GDT-TS, lDDT, US-align TM-score), rejects results whose numbers don't hold up, and sends work back | NumPy metrics, US-align |
 
-- Python 3.11 or newer
-- Internet access for RCSB searches and optional Groq/Kaggle services
-- No GPU is required for the mock QA workflow
-- Scientific predictors require their separately configured local/Kaggle runtimes
+The agents check each other's work. Two things that happen on real data in the demo:
 
-## Clone and install
+- **Evaluation asks for a rerun.** On 9CFN, the best sequence-only TM-score is 0.373, below the 0.45 same-fold threshold. Features reported an MSA, so Evaluation sends a feedback message back to Experiment: rerun every model with it. Then it compares the two conditions.
+- **Evaluation rejects a bad result.** On 8HZL, the RhoFold+ structure file is identical to the solved structure (RMSD 0.00 Å after superposition), while the GPU run reported 16.13 Å. Evaluation flags it as possible leakage or a corrupted artifact and drops it from the ranking. Every other score is re-computed and matches what the GPU run reported.
+
+Every message between agents is streamed to the browser and drawn live in the **Agent activity** panel, including the data that was passed.
+
+## What's real and what's replayed
+
+- PubMed and RCSB PDB searches run live on every request.
+- Scoring runs live: the Evaluation agent superposes each predicted structure on the solved one and recomputes the metrics.
+- The four predictors (RhoFold+, NuFold, trRosettaRNA2, Protenix) need GPUs. Their predictions for the benchmark targets were produced earlier on Kaggle GPUs and are **replayed** by the Experiment agent. The UI says so.
+- For a new sequence with no solved structure, accuracy can't be measured. The agents say so, then give a run plan with GPU-time and memory estimates and benchmark-based expectations.
+
+## Google Cloud
+
+| Service | Used for |
+|---|---|
+| **Gemini on Vertex AI** | Coordinator answers, literature summaries (model chosen by `GEMINI_MODEL`, with fallbacks) |
+| **Cloud Run** | Hosts the app: web UI, API and the agent event stream in one container |
+| **Cloud Build + Artifact Registry** | Builds the container from source on every deploy |
+| **Cloud SQL for PostgreSQL** | Conversations and the full agent message log of every run |
+| **Secret Manager** | Database credentials |
+
+## Run locally
+
+Requires Python 3.11+.
 
 ```bash
 git clone https://github.com/ABDULSALAM589/rna-agent.git
 cd rna-agent
-python3 -m venv .venv
-source .venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env
-python scripts/init_db.py
+cp .env.example .env                 # add GEMINI_API_KEY for written answers
+uvicorn app.api:app --port 8000
 ```
 
-Edit `.env` and provide a Groq key/model if LLM synthesis is desired. Never commit `.env`; it is ignored by Git. The checked-in `.env.example` contains placeholders only.
+Open http://127.0.0.1:8000. Without a Gemini key the agents still run end to end, and the Coordinator writes a structured summary instead.
 
-### Optional Kaggle execution
-
-For remote prediction/evaluation, install the optional Kaggle dependencies:
-
-```bash
-pip install -r requirements-remote.txt
-```
-
-Then fill these values in your local `.env` (never commit them):
-
-```dotenv
-KAGGLE_USERNAME=your-kaggle-username
-KAGGLE_API_TOKEN=your-kaggle-token
-```
-
-`KAGGLE_KEY` is supported for older Kaggle tokens; new `KGAT_...` tokens belong in `KAGGLE_API_TOKEN`. Configure the per-model runtime values shown in `.env.example` only when those private Kaggle datasets are available.
-
-## Run locally
-
-Start the API in one terminal:
-
-```bash
-source .venv/bin/activate
-uvicorn app.api:app --reload
-```
-
-Start the Streamlit workspace in a second terminal:
-
-```bash
-source .venv/bin/activate
-streamlit run ui/streamlit_app.py
-```
-
-Open `http://127.0.0.1:8501/`.
-
-## Quick demo
-
-1. Open **Chat** and use **Run sample pipeline**, or ask about the cached evaluation results.
-2. Use **PDB Search** with a valid RNA sequence to inspect structural neighbours and template sparsity.
-3. Use **Experiments** with `mock-rna-helix` for a fast local prediction artifact.
-4. Use **Evaluation** to compare a completed prediction with a reference PDB/ENT file.
-5. Use **Benchmarks** to assess targets, register externally retrieved features, run a model comparison, and download the report/CSV.
-
-Example Chat questions:
+Try:
 
 ```text
-Which model performed best on Target 1?
-Show Target 1 TM-score, RMSD, runtime, and VRAM.
-Why is Target 1 considered template-sparse?
-Run the sample pipeline for a short RNA sequence.
+Run the agents on 9CFN
+Benchmark 8HZL and verify every reported score
+Is this sequence template-sparse? GGGAAACUCCCAGGAUUCGAUCCUGGGAGUUUCCC
+9CFN pe agents chalao aur result Roman Urdu mein samjhao
 ```
 
-## Real model execution
+## Deploy to Cloud Run
 
-The scientific adapters (`drfold`, `drfold2`, `protenix`, `trRosettaRNA2`, and `rhofold-plus`) are selected only when their reviewed runtime contract passes preflight. For Kaggle, configure credentials and per-model private runtime datasets in `.env`:
+In Cloud Shell:
 
-```dotenv
-KAGGLE_USERNAME=your-user
-KAGGLE_API_TOKEN=your-token
-KAGGLE_MODEL_SOURCES={"drfold":["your-user/drfold-runtime"]}
-KAGGLE_MODEL_COMMANDS={"drfold":["/usr/bin/env","python","/kaggle/input/drfold-runtime/run.py","{input}","{output}","{features}"]}
-KAGGLE_MODEL_RUNTIME_VERSIONS={"drfold":"drfold-kaggle-runtime-v1"}
+```bash
+git clone https://github.com/ABDULSALAM589/rna-agent.git && cd rna-agent
+bash deploy/cloudrun.sh
 ```
 
-Kaggle prediction and evaluation are separate private stages. Ground truth is not included in prediction packages, and returned artifacts are checksum-validated before local persistence. The simulator is available for offline QA only.
+The script enables the APIs, grants the Cloud Run service account access to Vertex AI, Cloud SQL and Secret Manager, creates a small PostgreSQL instance, builds the container with Cloud Build and deploys it. See [deploy/README.md](deploy/README.md).
 
-## API overview
+## Project layout
 
-- `GET /health`
-- `POST /chat`
-- `GET /cached-evaluations`
-- `POST /pdb/search`, `GET /pdb/{pdb_id}`
-- `GET /experiments/models`, `POST /experiments`, `GET /experiments/{id}`
-- `POST /evaluations`, `GET /evaluations`, `GET /evaluations/leaderboard`
-- `POST /features`, `GET /features`
-- `POST /benchmarks/agentic-runs`, `GET /benchmarks/runs/{id}/report`
-- `POST /benchmarks/remote-agentic-runs` and its sync/status endpoints
+```text
+web/                 the web app (plain HTML/CSS/JS, served by FastAPI)
+app/web_api.py       streaming chat (Server-Sent Events), conversations, structures
+graph/pipeline.py    the four-agent LangGraph pipeline
+graph/events.py      the agent message bus streamed to the UI
+graph/workflow.py    question answering through the same agents
+agents/              literature, PDB/template, feature, experiment, evaluation agents; Gemini client
+evaluation/          superposition, metrics, US-align TM-score, benchmark cache
+database/            SQLAlchemy models (SQLite locally, PostgreSQL on Cloud SQL)
+deploy/              Cloud Run deployment
+ui/streamlit_app.py  the original research workspace (benchmark management, Kaggle jobs)
+```
 
-Interactive API documentation is available at `http://127.0.0.1:8000/docs` while the API is running.
+The original FastAPI research endpoints (`/chat`, `/pdb/search`, `/experiments`, `/evaluations`, `/benchmarks/...`) are unchanged. Interactive API docs: `/docs`.
 
 ## Tests
 
 ```bash
-source .venv/bin/activate
 pytest -q
 ```
 
-The test suite uses local fixtures and fakes; it does not require live Groq, RCSB, or Kaggle access.
+The suite uses fakes and does not call Gemini, PubMed, RCSB or Kaggle. On Windows, three tests that need the Linux US-align binary or POSIX process groups are expected to fail; they pass in the Linux container.
 
-## Repository hygiene
+## Limits
 
-The repository intentionally excludes `.env`, `.venv`, model weights, remote runtime bundles, generated experiment/evaluation artifacts, and local databases. These files can be recreated from the setup instructions or configured private runtime datasets. The small cached RNA3DB demo bundle is retained for the presentation workflow.
-
-## Project scope
-
-This is an Agentic AI course semester project, not a full FYP training system. It orchestrates pretrained predictors and reports their measured behaviour. Scientific comparisons still require appropriate model runtimes, valid references, and domain-expert review.
+- The benchmark has two template-sparse targets with references. Treat model rankings as indicative.
+- None of the four predictors reaches the 0.45 same-fold TM-score on these targets, which is itself the finding: template-sparse RNA remains hard.
+- Answers are grounded in the agents' findings, but check important results before relying on them.

@@ -1,6 +1,8 @@
-"""Groq LLM wrapper with an explicit unconfigured state."""
+"""LLM wrapper (Gemini on Google Cloud, or Groq) with an explicit unconfigured state."""
 
+import asyncio
 import json
+import logging
 import re
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -18,10 +20,109 @@ from agents.prompts import (
 from tools.models import PaperResult
 from tools.pdb_models import PDBMatch
 
+logger = logging.getLogger(__name__)
+# First Gemini model id that answered successfully (GEMINI_MODEL may list fallbacks).
+_RESOLVED_GEMINI: dict[str, str] = {}
+
+
+def resolved_gemini_model() -> str | None:
+    return _RESOLVED_GEMINI.get("model")
+
+
+def _is_missing_model(exc: Exception) -> bool:
+    text = f"{type(exc).__name__} {exc}".lower()
+    return "404" in text or "not_found" in text or "not found" in text or "is not supported" in text
+
 
 class GroqReasoner:
+    """Provider-agnostic reasoner. The historical name is kept for compatibility.
+
+    Gemini (Google AI Studio key or Vertex AI on Google Cloud) is preferred when
+    configured; Groq remains a fallback. Every caller must handle ``None`` when
+    no provider is configured.
+    """
+
     def __init__(self, settings: Settings):
         self.settings = settings
+        self._gemini_client = None
+
+    @property
+    def provider(self) -> str | None:
+        return self.settings.active_llm_provider
+
+    def _gemini_models(self) -> list[str]:
+        resolved = _RESOLVED_GEMINI.get("model")
+        configured = [m.strip() for m in self.settings.gemini_model.split(",") if m.strip()]
+        return ([resolved] if resolved else []) + [m for m in configured if m != resolved]
+
+    def _gemini(self):
+        if self._gemini_client is None:
+            from google import genai
+
+            if self.settings.google_genai_use_vertexai:
+                self._gemini_client = genai.Client(
+                    vertexai=True,
+                    project=self.settings.google_cloud_project,
+                    location=self.settings.google_cloud_location,
+                )
+            else:
+                self._gemini_client = genai.Client(api_key=self.settings.gemini_api_key)
+        return self._gemini_client
+
+    async def complete(
+        self,
+        prompt: str,
+        *,
+        system: str = SUPERVISOR_SYSTEM_PROMPT,
+        max_tokens: int | None = None,
+        temperature: float = 0.0,
+        json_output: bool = False,
+    ) -> str | None:
+        """Return one completion, or ``None`` when no LLM provider is configured."""
+        provider = self.provider
+        limit = max_tokens or self.settings.llm_max_output_tokens
+        if provider == "gemini":
+            from google.genai import types
+
+            config = types.GenerateContentConfig(
+                system_instruction=system,
+                temperature=temperature,
+                max_output_tokens=limit,
+                response_mime_type="application/json" if json_output else None,
+            )
+            last_error: Exception | None = None
+            for model in self._gemini_models():
+                try:
+                    response = await asyncio.wait_for(
+                        self._gemini().aio.models.generate_content(
+                            model=model, contents=prompt, config=config
+                        ),
+                        timeout=90,
+                    )
+                except Exception as exc:  # unknown/retired model id: try the next one
+                    if _is_missing_model(exc):
+                        logger.warning("gemini model %s unavailable; trying next", model)
+                        last_error = exc
+                        continue
+                    raise
+                _RESOLVED_GEMINI["model"] = model
+                text = (response.text or "").strip()
+                return text or None
+            if last_error is not None:
+                raise last_error
+            return None
+        if provider == "groq":
+            llm = ChatGroq(
+                api_key=self.settings.groq_api_key,
+                model=self.settings.groq_model,
+                temperature=temperature,
+                max_tokens=limit,
+            )
+            response = await llm.ainvoke(
+                [SystemMessage(content=system), HumanMessage(content=prompt)]
+            )
+            return str(response.content)
+        return None
 
     async def refine_literature_queries(
         self,
@@ -33,25 +134,16 @@ class GroqReasoner:
         if not self.settings.llm_configured:
             return None
 
-        llm = ChatGroq(
-            api_key=self.settings.groq_api_key,
-            model=self.settings.groq_model,
-            temperature=0,
+        content = await self.complete(
+            LITERATURE_QUERY_REFINEMENT_PROMPT.format(
+                user_query=query,
+                seed_query="; ".join(seed_queries),
+                protected_terms=", ".join(protected_terms) or "none",
+            ),
             max_tokens=min(self.settings.llm_max_output_tokens, 500),
+            json_output=self.provider == "gemini",
         )
-        response = await llm.ainvoke(
-            [
-                SystemMessage(content=SUPERVISOR_SYSTEM_PROMPT),
-                HumanMessage(
-                    content=LITERATURE_QUERY_REFINEMENT_PROMPT.format(
-                        user_query=query,
-                        seed_query="; ".join(seed_queries),
-                        protected_terms=", ".join(protected_terms) or "none",
-                    )
-                ),
-            ]
-        )
-        refined = parse_refined_literature_queries(str(response.content))
+        refined = parse_refined_literature_queries(content or "")
         if not refined:
             return None
         if protected_terms and not all(
@@ -95,23 +187,9 @@ class GroqReasoner:
             evidence_parts.append(part)
             evidence_length += len(part)
         evidence = "\n\n".join(evidence_parts)
-        llm = ChatGroq(
-            api_key=self.settings.groq_api_key,
-            model=self.settings.groq_model,
-            temperature=0,
-            max_tokens=self.settings.llm_max_output_tokens,
+        return await self.complete(
+            LITERATURE_SYNTHESIS_PROMPT.format(query=query, evidence=evidence)
         )
-        response = await llm.ainvoke(
-            [
-                SystemMessage(content=SUPERVISOR_SYSTEM_PROMPT),
-                HumanMessage(
-                    content=LITERATURE_SYNTHESIS_PROMPT.format(
-                        query=query, evidence=evidence
-                    )
-                ),
-            ]
-        )
-        return str(response.content)
 
     async def synthesize_pdb(
         self,
@@ -161,17 +239,8 @@ class GroqReasoner:
             )
         )
 
-    async def _invoke(self, prompt: str) -> str:
-        llm = ChatGroq(
-            api_key=self.settings.groq_api_key,
-            model=self.settings.groq_model,
-            temperature=0,
-            max_tokens=self.settings.llm_max_output_tokens,
-        )
-        response = await llm.ainvoke(
-            [SystemMessage(content=SUPERVISOR_SYSTEM_PROMPT), HumanMessage(content=prompt)]
-        )
-        return str(response.content)
+    async def _invoke(self, prompt: str) -> str | None:
+        return await self.complete(prompt)
 
     async def synthesize_benchmark_report(self, evidence: str) -> str | None:
         """Interpret persisted benchmark facts without inventing biological claims."""

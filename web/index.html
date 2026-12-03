@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>RNA-Agent</title>
+  <meta name="description" content="Four AI agents that research, run and verify RNA 3D structure predictions, and show you how they work it out.">
+  <meta name="theme-color" content="#fbfaf7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141513" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <a class="skip-link" href="#composer-input">Skip to message box</a>
+  <div class="app" id="app">
+    <aside class="sidebar" id="sidebar" aria-label="Conversations">
+      <div class="sidebar-top">
+        <a class="brand" href="./" aria-label="RNA-Agent home">
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21V10a4 4 0 0 1 8 0v11"/><path class="rungs" d="M8 13.5h8M8 17h8M8 20.5h8"/></svg>
+          <span>RNA-Agent</span>
+        </a>
+        <button class="icon-btn only-mobile" id="close-sidebar" aria-label="Close menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <button class="new-chat" id="new-chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        New chat
+      </button>
+      <nav class="history" id="history" aria-label="Previous chats"></nav>
+      <div class="sidebar-foot">
+        <button class="text-btn" id="open-about">How it works</button>
+        <dl class="sys" id="sys-status">
+          <div><dt>Model</dt><dd id="sys-llm">…</dd></div>
+          <div><dt>Database</dt><dd id="sys-db">…</dd></div>
+        </dl>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn only-mobile" id="open-sidebar" aria-label="Open menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <h1 class="chat-title" id="chat-title">New chat</h1>
+        <button class="agents-toggle" id="toggle-activity" aria-expanded="false" aria-controls="activity">
+          <span class="live-dot" id="live-dot" aria-hidden="true"></span>
+          Agents
+        </button>
+      </header>
+
+      <section class="thread" id="thread" aria-live="polite" aria-relevant="additions">
+        <div class="empty" id="empty">
+          <svg class="empty-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21V10a4 4 0 0 1 8 0v11"/><path class="rungs" d="M8 13.5h8M8 17h8M8 20.5h8"/></svg>
+          <h2>What should the agents look at?</h2>
+          <p>Paste an RNA sequence, name a benchmark target, or ask a question. Four agents (Literature, Features, Experiment and Evaluation) work on it together, and you can watch them hand work to each other.</p>
+          <ul class="starters" id="starters"></ul>
+        </div>
+      </section>
+
+      <form class="composer" id="composer" autocomplete="off">
+        <label class="sr-only" for="composer-input">Message</label>
+        <textarea id="composer-input" rows="1" placeholder="Ask about RNA structure, or paste a sequence…" maxlength="8000"></textarea>
+        <button class="send" id="send" type="submit" aria-label="Send" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </form>
+      <p class="composer-note">Answers come from PubMed, RCSB PDB and measured benchmark runs. Check important results.</p>
+    </main>
+
+    <aside class="activity" id="activity" aria-label="Agent activity" hidden>
+      <header class="activity-head">
+        <div>
+          <h2>Agent activity</h2>
+          <p class="activity-sub" id="activity-sub">Agents are idle</p>
+        </div>
+        <div class="activity-actions">
+          <button class="text-btn" id="replay" hidden>Replay</button>
+          <button class="text-btn" id="skip" hidden>Skip</button>
+          <button class="icon-btn" id="close-activity" aria-label="Close agent activity">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="graph-wrap">
+        <svg class="graph" id="graph" viewBox="0 0 360 250" role="img" aria-label="Diagram of the five agents and the messages between them"></svg>
+      </div>
+      <div class="log-head">
+        <span>Messages</span>
+        <label class="switch"><input type="checkbox" id="show-steps"> Show every step</label>
+      </div>
+      <ol class="log" id="log"></ol>
+    </aside>
+  </div>
+
+  <dialog class="about" id="about">
+    <form method="dialog" class="about-inner">
+      <header>
+        <h2>How RNA-Agent works</h2>
+        <button class="icon-btn" value="close" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+      <p>Choosing an RNA 3D structure predictor usually means weeks of manual work: reading papers, checking whether templates exist, preparing alignments, running several models on a GPU, and scoring each one against a solved structure without leaking the answer. RNA-Agent splits that work across four agents and a coordinator.</p>
+      <ol class="about-agents">
+        <li><b class="a-literature">Literature</b> searches PubMed for each candidate predictor and summarises what it needs and how it performs.</li>
+        <li><b class="a-features">Features</b> profiles the sequence, searches RCSB PDB for templates released <em>before</em> the target (so the benchmark is fair), and loads the alignment (MSA).</li>
+        <li><b class="a-experiment">Experiment</b> runs every model, sequence-only first.</li>
+        <li><b class="a-evaluation">Evaluation</b> opens the sealed reference only after all predictions finish, re-scores each structure itself, rejects any result whose numbers don't hold up, and can send work back (for example, “rerun with the MSA”).</li>
+        <li><b class="a-coordinator">Coordinator</b> plans the run, delegates, and writes the answer with Gemini.</li>
+      </ol>
+      <p class="muted">Built with LangGraph, FastAPI, Gemini on Google Cloud, and Cloud Run. Predictions for the benchmark targets were produced on GPUs and are replayed here; every score is recomputed live. Ask in English, Urdu or Roman Urdu.</p>
+    </form>
+  </dialog>
+
+  <template id="tpl-assistant">
+    <article class="msg assistant">
+      <div class="run" hidden>
+        <div class="run-dots" aria-hidden="true"></div>
+        <button class="run-text" type="button"></button>
+      </div>
+      <div class="answer"></div>
+      <div class="extras"></div>
+    </article>
+  </template>
+
+  <script src="markdown.js"></script>
+  <script src="viewer.js"></script>
+  <script src="graph.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

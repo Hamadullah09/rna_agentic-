@@ -14,6 +14,7 @@ from benchmarks.service import BenchmarkService
 from app.config import Settings, get_settings
 from app.schemas import ChatResponse, Source, UserQuery
 from database.crud import save_research_query
+from graph.events import bus
 from graph.nodes import WorkflowNodes
 from graph.routing import route_after_classification, route_after_literature
 from graph.state import AgentState
@@ -46,13 +47,13 @@ class ResearchWorkflow:
             benchmark_service,
         )
         builder = StateGraph(AgentState)
-        builder.add_node("classify", nodes.classify)
-        builder.add_node("literature", nodes.literature)
-        builder.add_node("pdb", nodes.pdb)
-        builder.add_node("experiment", nodes.experiment)
-        builder.add_node("evaluation", nodes.evaluation)
-        builder.add_node("benchmark", nodes.benchmark)
-        builder.add_node("synthesis", nodes.synthesize)
+        builder.add_node("classify", _observed("classify", nodes.classify))
+        builder.add_node("literature", _observed("literature", nodes.literature))
+        builder.add_node("pdb", _observed("pdb", nodes.pdb))
+        builder.add_node("experiment", _observed("experiment", nodes.experiment))
+        builder.add_node("evaluation", _observed("evaluation", nodes.evaluation))
+        builder.add_node("benchmark", _observed("benchmark", nodes.benchmark))
+        builder.add_node("synthesis", _observed("synthesis", nodes.synthesize))
         builder.add_edge(START, "classify")
         builder.add_conditional_edges(
             "classify",
@@ -179,3 +180,68 @@ class ResearchWorkflow:
             logger.exception("session=%s failed_to_persist_research_query", session_id)
             response.warnings.append("The response could not be saved to local history.")
         return response
+
+
+# --- live activity reporting -------------------------------------------------
+# Question-answering runs through the same agents as the full pipeline. Each
+# node reports to the AgentBus (when one is active) so the UI can draw it.
+_NODE_AGENT = {
+    "classify": "coordinator",
+    "literature": "literature",
+    "pdb": "features",
+    "experiment": "experiment",
+    "evaluation": "evaluation",
+    "benchmark": "coordinator",
+    "synthesis": "coordinator",
+}
+_NODE_NOTE = {
+    "classify": "Reading the question",
+    "literature": "Searching PubMed",
+    "pdb": "Searching RCSB PDB for templates",
+    "experiment": "Running the prediction",
+    "evaluation": "Reading measured results",
+    "benchmark": "Running the benchmark",
+    "synthesis": "Writing the answer",
+}
+_INTENT_ROUTE = {
+    "literature_search": ("literature", "Find papers that answer this"),
+    "paper_comparison": ("literature", "Find papers to compare these methods"),
+    "mixed_research_and_pdb": ("literature", "Find papers; Features will check templates"),
+    "pdb_search": ("features", "Search PDB for this sequence"),
+    "rna_template_assessment": ("features", "Assess template availability"),
+    "evaluation_summary": ("evaluation", "Answer from measured results"),
+    "run_experiment": ("experiment", "Run this prediction"),
+}
+
+
+def _observed(name: str, node):
+    agent = _NODE_AGENT[name]
+
+    async def wrapped(state):
+        live = bus()
+        if live is not None:
+            live.status(agent, "working", _NODE_NOTE[name])
+        result = await node(state)
+        if live is None:
+            return result
+        if name == "classify":
+            intent = result.get("intent", "")
+            route = _INTENT_ROUTE.get(intent)
+            live.tool("coordinator", "route", f"intent: {intent.replace('_', ' ')}")
+            if route:
+                live.message("coordinator", route[0], "task", route[1], state["user_query"][:240])
+                live.status("coordinator", "waiting", f"Delegated to {route[0].title()}")
+            return result
+        if name == "synthesis":
+            live.status("coordinator", "done", "Answer ready")
+            return result
+        observation = ((result.get("debug") or [{}])[-1] or {}).get("observation") or "done"
+        for tool in result.get("tools_used", []) or []:
+            live.tool(agent, tool, observation)
+        recipient = "features" if (name == "literature" and state.get("intent") == "mixed_research_and_pdb") else "coordinator"
+        live.message(agent, recipient, "result", observation[:90], "")
+        live.status(agent, "done", observation[:90])
+        return result
+
+    wrapped.__name__ = f"observed_{name}"
+    return wrapped

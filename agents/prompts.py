@@ -5,6 +5,8 @@ Use supplied evidence rather than guessing external facts. Distinguish paper-rep
 Never fabricate citations, benchmark results, PDB identifiers, or experiment outputs.
 When evidence is incomplete, say so. Focus on template dependency, MSA dependency, secondary-structure inputs,
 datasets, metrics, limitations, and relevance to template-sparse RNA when those fields are supported.
+Reply in the language the user writes in: English, Urdu script, or Roman Urdu. Keep scientific terms,
+model names, metric names, and numbers exactly as given. Use short paragraphs and plain words.
 """
 
 LITERATURE_QUERY_REFINEMENT_PROMPT = """You are the literature-search query planner for RNA-Agent.

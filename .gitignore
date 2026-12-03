@@ -18,3 +18,7 @@ tmp/
 logs/
 .DS_Store
 tools/usalign-source/
+.venv*/
+*.log
+api.err
+.claude/
