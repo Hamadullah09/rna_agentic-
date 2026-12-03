@@ -95,17 +95,17 @@ Think of a small research lab: a lead, a librarian, a lab technician, a machine 
 | **Evaluation** | Independent examiner | Unlocks the answer only after every prediction is in. Lays each prediction over the real shape, recomputes every score itself, rejects results that don't add up, and **sends work back** when results are weak. | NumPy geometry, US-align |
 
 ```mermaid
-flowchart LR
-    You([You]) --> C[Coordinator]
+flowchart TD
+    You([You ask a question]) --> C[Coordinator]
     C -- task --> L[Literature]
     C -- task --> F[Features]
     L -- candidate predictors --> E[Experiment]
     F -- template status and MSA --> E
     F -. answer locked away .-> V[Evaluation]
     E -- predictions --> V
-    V -- "feedback: rerun with the MSA / result rejected" --> E
+    V -- "feedback: rerun with the MSA, or result rejected" --> E
     V -- verified ranking --> C
-    C --> Out([Answer, table, 3D view])
+    C --> Out([Answer, table and 3D view])
 ```
 
 Literature and Features work **at the same time**. Experiment starts only when both are done. Evaluation can loop back to Experiment.
