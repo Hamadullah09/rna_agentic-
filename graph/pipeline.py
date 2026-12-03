@@ -45,6 +45,20 @@ PUBMED_QUERY_NAMES = {
 }
 CONDITION_LABEL = {"baseline": "sequence only", "msa": "with MSA"}
 
+# NCBI allows about 3 requests/second per IP without an API key. Concurrent runs share one
+# gate, space their calls, and reuse recent results, so simultaneous users don't get 429s.
+PUBMED_CACHE_SECONDS = 6 * 3600
+PUBMED_SPACING_SECONDS = 0.4
+_PUBMED_CACHE: dict[str, tuple[float, list]] = {}
+_PUBMED_GATES: dict[int, asyncio.Semaphore] = {}
+
+
+def _pubmed_gate() -> asyncio.Semaphore:
+    loop_id = id(asyncio.get_running_loop())
+    if loop_id not in _PUBMED_GATES:
+        _PUBMED_GATES[loop_id] = asyncio.Semaphore(1)
+    return _PUBMED_GATES[loop_id]
+
 
 class PipelineState(TypedDict, total=False):
     request: str
@@ -179,24 +193,38 @@ class ResearchPipeline:
     async def literature(self, state: PipelineState) -> dict:
         B.status("literature", "working", "Searching PubMed")
         candidates = state["candidates"]
-        semaphore = asyncio.Semaphore(2)
         evidence: list[dict[str, Any]] = []
         warnings: list[str] = []
+
+        async def fetch(query: str) -> list:
+            async with _pubmed_gate():
+                try:
+                    return await asyncio.wait_for(self.pubmed.search(query, limit=3), timeout=25)
+                finally:
+                    await asyncio.sleep(PUBMED_SPACING_SECONDS)
 
         async def search(model: str) -> dict[str, Any]:
             query = f"{PUBMED_QUERY_NAMES.get(model, model)} RNA structure prediction"
             started = monotonic()
-            async with semaphore:
-                try:
-                    papers = await asyncio.wait_for(self.pubmed.search(query, limit=3), timeout=25)
-                    ok = True
-                except Exception as exc:  # network/rate limit: keep going
-                    logger.warning("pipeline literature query=%s failed: %s", query, exc)
-                    papers, ok = [], False
+            cached = _PUBMED_CACHE.get(query)
+            source = ""
+            if cached and monotonic() - cached[0] < PUBMED_CACHE_SECONDS:
+                papers, ok, source = cached[1], True, " (cached)"
+            else:
+                papers, ok = [], False
+                for attempt in range(2):  # one retry, e.g. after a 429
+                    try:
+                        papers, ok = await fetch(query), True
+                        break
+                    except Exception as exc:  # network/rate limit: keep going
+                        logger.warning("pipeline literature query=%s attempt=%d failed: %s", query, attempt + 1, exc)
+                        await asyncio.sleep(1.5)
+                if ok and papers:
+                    _PUBMED_CACHE[query] = (monotonic(), papers)
             ms = int((monotonic() - started) * 1000)
             B.tool(
                 "literature", "pubmed.search",
-                f'"{query}" → {len(papers)} paper(s)' if ok else f'"{query}" → service unavailable',
+                f'"{query}" → {len(papers)} paper(s){source}' if ok else f'"{query}" → service unavailable',
                 ok=ok, ms=ms,
             )
             return {"model": model, "query": query, "papers": papers, "ok": ok}
