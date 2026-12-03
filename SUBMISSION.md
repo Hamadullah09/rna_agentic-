@@ -20,7 +20,7 @@ Every agent-to-agent message streams live to the web app, so users see how the a
 
 ## Links
 
-- GitHub: https://github.com/ABDULSALAM589/rna-agent
+- GitHub: https://github.com/Hamadullah09/rna_agentic-
 - Live app: [Cloud Run URL from deploy/cloudrun.sh]
 - Demo video: [link]
 

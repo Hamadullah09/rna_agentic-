@@ -64,7 +64,7 @@ Every message between agents is streamed to the browser and drawn live in the **
 Requires Python 3.11+.
 
 ```bash
-git clone https://github.com/ABDULSALAM589/rna-agent.git
+git clone https://github.com/Hamadullah09/rna_agentic-.git rna-agent
 cd rna-agent
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
@@ -89,7 +89,7 @@ Is this sequence template-sparse? GGGAAACUCCCAGGAUUCGAUCCUGGGAGUUUCCC
 In Cloud Shell:
 
 ```bash
-git clone https://github.com/ABDULSALAM589/rna-agent.git && cd rna-agent
+git clone https://github.com/Hamadullah09/rna_agentic-.git rna-agent && cd rna-agent
 bash deploy/cloudrun.sh
 ```
 

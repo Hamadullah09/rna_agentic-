@@ -6,7 +6,7 @@
 2. Run:
 
    ```bash
-   git clone https://github.com/ABDULSALAM589/rna-agent.git && cd rna-agent
+   git clone https://github.com/Hamadullah09/rna_agentic-.git rna-agent && cd rna-agent
    PROJECT_ID=gdp-event-jvjld4 bash deploy/cloudrun.sh
    ```
 
